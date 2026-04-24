@@ -6,10 +6,7 @@ from datetime import datetime
 # 페이지 설정
 st.set_page_config(page_title="2026 희망리턴패키지 교육신청", layout="wide")
 
-# [연동 로직] 구글 시트 연결
-conn = st.connection("gsheets", type=GSheetsConnection)
-
-# CSS: 마스터 가이드라인 (필수교육 검정 강조 및 레이아웃 최적화)
+# CSS: 마스터 가이드라인 (필수교육 검정 강조 및 디자인 고정)
 st.markdown("""
     <style>
     .stCheckbox [data-testid="stWidgetLabel"] p:has(span:contains("필수")) {
@@ -22,80 +19,92 @@ st.markdown("""
     </style>
     """, unsafe_allow_html=True)
 
-st.title("2026년도 희망리턴패키지 실전교육이수 커리큘럼 (부울경)")
-st.info("💡 필수(3.5H) + 공통(6.5H 락) + 특화(7.0H 락) 시스템. 업종특화는 '업종 잠금'과 '시간 잠금'이 동시에 적용됩니다.")
+# [연동 로직] 구글 시트 연결
+try:
+    conn = st.connection("gsheets", type=GSheetsConnection)
+except:
+    st.error("⚠️ 구글 시트 연결 설정(Secrets)을 확인해주세요.")
 
-# --- 1. 세션 상태 관리 (로직 고정) ---
+# --- 1. 세션 상태 관리 (에러 방지를 위한 초기화) ---
 if 'common_dict' not in st.session_state: st.session_state.common_dict = {}
 if 'special_dict' not in st.session_state: st.session_state.special_dict = {}
 if 'active_spec_cat' not in st.session_state: st.session_state.active_spec_cat = None
 if 'submitted' not in st.session_state: st.session_state.submitted = False
 
-common_hours = sum(st.session_state.common_dict.values())
-special_hours = sum(st.session_state.special_dict.values())
-total_hours = 3.5 + common_hours + special_hours
+# 실시간 시간 계산 (필수 3.5H 기본 포함)
+common_hours = round(sum(st.session_state.common_dict.values()), 1)
+special_hours = round(sum(st.session_state.special_dict.values()), 1)
+total_hours = round(3.5 + common_hours + special_hours, 1)
 
-# --- 2. 사이드바 (실시간 계산 및 시트 전송) ---
+st.title("2026년도 희망리턴패키지 실전교육이수 커리큘럼 (부울경)")
+
+# --- 2. 사이드바 (실시간 합계창) ---
 with st.sidebar:
     st.header("📋 신청자 정보 입력")
-    user_name = st.text_input("이름", placeholder="성함 입력")
-    company_name = st.text_input("업체명", placeholder="상호명 입력")
-    user_category = st.selectbox("구분", ["경영개선", "재창업"])
-    user_phone = st.text_input("전화번호", placeholder="010-0000-0000")
-    user_email = st.text_input("이메일", placeholder="example@email.com")
+    u_name = st.text_input("이름", placeholder="성함 입력")
+    c_name = st.text_input("업체명", placeholder="상호명 입력")
+    u_cat = st.selectbox("구분", ["경영개선", "재창업"])
+    u_phone = st.text_input("전화번호", placeholder="010-0000-0000")
     
     st.divider()
-    st.write(f"### 🕒 총 합계: **{total_hours:.1f} / 17.0H**")
+    st.write(f"### 🕒 총 합계: **{total_hours} / 17.0H**")
     st.progress(min(1.0, total_hours / 17.0))
-    st.write(f"- 필수교육: 3.5H (기본 포함)")
-    st.write(f"- 업종공통: {common_hours:.1f} / 6.5H")
-    st.write(f"- 업종특화: {special_hours:.1f} / 7.0H")
+    st.write(f"- 필수교육: 3.5H (고정)")
+    st.write(f"- 업종공통: {common_hours} / 6.5H {'✅' if common_hours >= 6.5 else ''}")
+    st.write(f"- 업종특화: {special_hours} / 7.0H {'✅' if special_hours >= 7.0 else ''}")
     
     if total_hours >= 17.0:
-        st.success("🎯 신청 가능 (17H 충족)")
+        st.success("🎯 17시간 충족! 제출 가능")
         if st.button("최종 신청서 제출", use_container_width=True):
-            if not user_name or not company_name or not user_phone:
-                st.error("정보를 모두 입력해주세요.")
+            if not u_name or not c_name or not u_phone:
+                st.error("신청자 정보를 모두 입력해주세요.")
             else:
-                selected_list = ["필수 4종"] + list(st.session_state.common_dict.keys()) + list(st.session_state.special_dict.keys())
-                new_data = pd.DataFrame([{
-                    "이름": user_name, "업체명": company_name, "구분": user_category,
-                    "전화번호": user_phone, "이메일": user_email,
-                    "선택강좌목록": ", ".join(selected_list),
-                    "총이수시간": f"{total_hours:.1f}H",
+                # 데이터 취합
+                sel_list = ["필수 4종"] + list(st.session_state.common_dict.keys()) + list(st.session_state.special_dict.keys())
+                new_row = pd.DataFrame([{
+                    "이름": u_name, "업체명": c_name, "구분": u_cat, "전화번호": u_phone,
+                    "선택강좌": ", ".join(sel_list), "총시간": f"{total_hours}H",
                     "신청일시": datetime.now().strftime("%Y-%m-%d %H:%M:%S")
                 }])
                 try:
-                    existing_data = conn.read(worksheet="Sheet1")
-                    updated_df = pd.concat([existing_data, new_data], ignore_index=True)
+                    df = conn.read(worksheet="Sheet1")
+                    updated_df = pd.concat([df, new_row], ignore_index=True)
                     conn.update(worksheet="Sheet1", data=updated_df)
                     st.session_state.submitted = True
                     st.rerun()
                 except Exception as e:
-                    st.error(f"시트 전송 오류: {e}")
-    else:
-        st.warning(f"⚠️ 부족한 시간: **{max(0.0, 17.0 - total_hours):.1f}H**")
+                    st.error(f"시트 전송 실패: {e}\n(구글 시트 탭 이름이 'Sheet1'인지 확인하세요)")
 
-# --- 3. 로직 함수 (이중 락 유지) ---
+# --- 3. 로직 함수 (가장 안정적인 실시간 반영 구조) ---
 def draw_common(name, time):
     is_checked = name in st.session_state.common_dict
-    if st.checkbox(f"{name} ({time}H)", value=is_checked, disabled=(common_hours >= 6.5 and not is_checked), key=f"c_{name}"):
-        if not is_checked: st.session_state.common_dict[name] = time; st.rerun()
-    elif is_checked: st.session_state.common_dict.pop(name); st.rerun()
+    lock = (common_hours >= 6.5 and not is_checked)
+    # 체크박스 상태를 변수에 담아 변화 감지
+    res = st.checkbox(f"{name} ({time}H)", value=is_checked, disabled=lock, key=f"c_{name}")
+    if res != is_checked:
+        if res: st.session_state.common_dict[name] = time
+        else: st.session_state.common_dict.pop(name, None)
+        st.rerun()
 
 def draw_special(name, time, cat_name):
     is_checked = name in st.session_state.special_dict
-    cat_locked = (st.session_state.active_spec_cat is not None and st.session_state.active_spec_cat != cat_name)
-    time_locked = (special_hours >= 7.0 and not is_checked)
-    if st.checkbox(f"{name} ({time}H)", value=is_checked, disabled=(cat_locked or time_locked), key=f"s_{cat_name}_{name}"):
-        if not is_checked: st.session_state.special_dict[name] = time; st.session_state.active_spec_cat = cat_name; st.rerun()
-    elif is_checked:
-        st.session_state.special_dict.pop(name)
-        cat_keys = [f"s_{cat_name}_{n}" for n, t in spec_data[cat_name]]
-        if not any(st.session_state.get(k, False) for k in cat_keys): st.session_state.active_spec_cat = None
+    cat_lock = (st.session_state.active_spec_cat is not None and st.session_state.active_spec_cat != cat_name)
+    time_lock = (special_hours >= 7.0 and not is_checked)
+    
+    res = st.checkbox(f"{name} ({time}H)", value=is_checked, disabled=(cat_lock or time_lock), key=f"s_{cat_name}_{name}")
+    if res != is_checked:
+        if res:
+            st.session_state.special_dict[name] = time
+            st.session_state.active_spec_cat = cat_name
+        else:
+            st.session_state.special_dict.pop(name, None)
+            # 해당 업종에 남은 체크가 없으면 락 해제
+            cat_keys = [f"s_{cat_name}_{n}" for n in spec_data[cat_name]] # 간략화된 키 체크
+            if not any(name in st.session_state.special_dict for name, t in spec_data[cat_name]):
+                st.session_state.active_spec_cat = None
         st.rerun()
 
-# --- 4. 데이터 전수 반영 (연구원님 정비 목록) ---
+# --- 4. 교육 데이터 (연구원님 원문 100% 보존) ---
 common_data = {
     "AI 활용": [
         ("소담소담 토크콘서트 - 조용민 대표의 ‘AI와 소상공인의 미래’", 0.5),
@@ -196,6 +205,7 @@ spec_data = {
 
 # --- 5. 본문 레이아웃 ---
 if not st.session_state.submitted:
+    # Ⅰ. 필수교육
     st.markdown("<div class='big-category'><h2>Ⅰ. 필수교육 (3.5H 고정)</h2></div>", unsafe_allow_html=True)
     m_row = st.columns(2)
     with m_row[0]:
@@ -205,6 +215,7 @@ if not st.session_state.submitted:
         st.checkbox("2024년 희망리턴패키지(사업비 편성 및 집행 유의사항) (1.0H) - 필수", value=True, disabled=True, key="m3")
         st.checkbox("[2026년] 전국민(성인) 대상 자살예방 인식개선 교육 (1.0H) - 필수", value=True, disabled=True, key="m4")
 
+    # Ⅱ. 업종공통
     st.markdown("<div class='big-category'><h2>Ⅱ. 업종공통 (최대 6.5H 선택)</h2></div>", unsafe_allow_html=True)
     c_r1, c_r2 = st.columns(2), st.columns(2)
     with c_r1[0]:
@@ -220,6 +231,7 @@ if not st.session_state.submitted:
         st.markdown("<div class='sub-category'>📍 재창업</div>", unsafe_allow_html=True)
         for n, t in common_data["재창업"]: draw_common(n, t)
 
+    # Ⅲ. 업종특화
     st.markdown("<div class='big-category'><h2>Ⅲ. 업종특화 (최대 7.0H / 이중 잠금)</h2></div>", unsafe_allow_html=True)
     if st.session_state.active_spec_cat: st.warning(f"🎯 현재 **[{st.session_state.active_spec_cat}]** 업종이 선택되었습니다.")
     
@@ -250,11 +262,15 @@ if not st.session_state.submitted:
         for n, t in spec_data["개인서비스업(미용실,뷰티)"]: draw_special(n, t, "개인서비스업(미용실,뷰티)")
 
 else:
-    st.success(f"🎉 신청이 완료되었습니다! 데이터가 구글 시트로 전송되었습니다.")
+    # 신청 완료 화면
+    st.balloons()
+    st.success(f"🎉 신청이 완료되었습니다! 데이터가 연구원님의 구글 시트로 전송되었습니다.")
     with st.container(border=True):
-        st.header("📋 신청 완료 확인")
-        st.write(f"**이름:** {user_name} | **업체명:** {company_name}")
-        st.write(f"**총 시간:** {total_hours:.1f}H")
+        st.header("📋 신청 완료 확인 (캡처 보관용)")
+        st.write(f"**이름:** {u_name} | **업체명:** {c_name}")
+        st.write(f"**총 시간:** {total_hours}H")
         final_list = ["필수교육 4종"] + list(st.session_state.common_dict.keys()) + list(st.session_state.special_dict.keys())
         for idx, val in enumerate(final_list, 1): st.text(f"{idx}. {val}")
-    if st.button("새로 신청하기"): st.session_state.submitted = False; st.rerun()
+    if st.button("새로 신청하기"):
+        st.session_state.clear()
+        st.rerun()
